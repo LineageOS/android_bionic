@@ -28,6 +28,10 @@ cc_library_headers {
     system_shared_libs: [],
 
     native_bridge_supported: true,
+    vendor_available: true,
+    ramdisk_available: true,
+    vendor_ramdisk_available: true,
+    recovery_available: true,
     host_supported: true,
     host_cross_supported: true,
     target: {
