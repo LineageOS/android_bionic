@@ -133,6 +133,7 @@ struct file_attr {
 #define FS_XFLAG_FILESTREAM 0x00004000
 #define FS_XFLAG_DAX 0x00008000
 #define FS_XFLAG_COWEXTSIZE 0x00010000
+#define FS_XFLAG_VERITY 0x00020000
 #define FS_XFLAG_HASATTR 0x80000000
 #define BLKROSET _IO(0x12, 93)
 #define BLKROGET _IO(0x12, 94)
@@ -295,4 +296,8 @@ struct procmap_query {
   __u64 vma_name_addr;
   __u64 build_id_addr;
 };
+#define FS_IOC_SHUTDOWN _IOR('X', 125, __u32)
+#define FS_SHUTDOWN_FLAGS_DEFAULT 0x0
+#define FS_SHUTDOWN_FLAGS_LOGFLUSH 0x1
+#define FS_SHUTDOWN_FLAGS_NOLOGFLUSH 0x2
 #endif

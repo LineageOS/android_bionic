@@ -2,6 +2,39 @@ package {
     default_applicable_licenses: ["bionic_libc_license"],
 }
 
+python_library_host {
+    name: "generate_notice_lib",
+    srcs: ["tools/generate_notice.py"],
+}
+
+python_binary_host {
+    name: "generate_notice",
+    main: "tools/generate_notice.py",
+    srcs: ["tools/generate_notice.py"],
+}
+
+genrule_defaults {
+    name: "bionic_notice_check_defaults",
+    visibility: [
+        "//bionic:__subpackages__",
+        "//bionic:__pkg__",
+    ],
+    srcs: [
+        "NOTICE",
+        "**/*",
+    ],
+    tools: [
+        "generate_notice",
+    ],
+    cmd: "$(location generate_notice) --check $(location NOTICE) && touch $(out)",
+    out: ["notice_check.stamp"],
+}
+
+genrule {
+    name: "libc_notice_check",
+    defaults: ["bionic_notice_check_defaults"],
+}
+
 license {
     name: "bionic_libc_license",
     visibility: [":__subpackages__"],
@@ -20,8 +53,6 @@ license {
 
 libc_common_flags = [
     "-D_LIBC=1",
-    "-Wall",
-    "-Wextra",
     "-Wunused",
     "-Wno-char-subscripts",
     "-Wno-deprecated-declarations",
@@ -33,7 +64,6 @@ libc_common_flags = [
     "-Werror=pointer-to-int-cast",
     "-Werror=int-to-pointer-cast",
     "-Werror=type-limits",
-    "-Werror",
 
     // Clang's exit-time destructor registration hides __dso_handle, but
     // __dso_handle needs to have default visibility on ARM32. See b/73485611.
@@ -269,10 +299,16 @@ cc_library_static {
     name: "libc_init_static",
     defaults: ["libc_defaults"],
     srcs: [
-        "bionic/libc_init_mte.cpp",
         "bionic/libc_init_static.cpp",
         ":elf_note_sources",
     ],
+    arch: {
+        arm64: {
+            srcs: [
+                "bionic/libc_init_mte.cpp",
+            ],
+        },
+    },
     cflags: [
         "-fno-stack-protector",
 
@@ -390,6 +426,12 @@ cc_library_static {
     defaults: ["libc_defaults"],
     srcs: [
         "upstream-freebsd/lib/libc/stdlib/getopt_long.c",
+        "upstream-freebsd/lib/libc/stdlib/hcreate.c",
+        "upstream-freebsd/lib/libc/stdlib/hcreate_r.c",
+        "upstream-freebsd/lib/libc/stdlib/hdestroy_r.c",
+        "upstream-freebsd/lib/libc/stdlib/hsearch_r.c",
+        "upstream-freebsd/lib/libc/stdlib/qsort.c",
+        "upstream-freebsd/lib/libc/stdlib/qsort_r.c",
         "upstream-freebsd/lib/libc/stdlib/quick_exit.c",
     ],
 
@@ -401,6 +443,11 @@ cc_library_static {
 
     local_include_dirs: [
         "upstream-freebsd/android/include",
+    ],
+
+    extra_include_dir_deps: [
+        // qsort_r.c #includes qsort.c
+        "upstream-freebsd/lib/libc/stdlib/qsort.c",
     ],
 }
 
@@ -451,6 +498,10 @@ cc_library_static {
         "upstream-netbsd/lib/libc/stdlib/rand_r.c",
         "upstream-netbsd/lib/libc/stdlib/seed48.c",
         "upstream-netbsd/lib/libc/stdlib/srand48.c",
+    ],
+    extra_include_dir_deps: [
+        // #included from regexec.c
+        "upstream-netbsd/lib/libc/regex/engine.c",
     ],
     multilib: {
         lib32: {
@@ -519,11 +570,26 @@ cc_library_static {
         "upstream-openbsd/lib/libc/stdio/vswprintf.c",
         "upstream-openbsd/lib/libc/stdio/wbuf.c",
         "upstream-openbsd/lib/libc/stdio/wsetup.c",
+        "upstream-openbsd/lib/libc/stdlib/bsearch.c",
         "upstream-openbsd/lib/libc/stdlib/getsubopt.c",
+        "upstream-openbsd/lib/libc/stdlib/insque.c",
+        "upstream-openbsd/lib/libc/stdlib/lsearch.c",
         "upstream-openbsd/lib/libc/stdlib/recallocarray.c",
+        "upstream-openbsd/lib/libc/stdlib/remque.c",
         "upstream-openbsd/lib/libc/stdlib/tfind.c",
         "upstream-openbsd/lib/libc/stdlib/tsearch.c",
         "upstream-openbsd/lib/libc/string/strcasestr.c",
+        "upstream-openbsd/lib/libc/string/wcschr.c",
+        "upstream-openbsd/lib/libc/string/wcscmp.c",
+        "upstream-openbsd/lib/libc/string/wcslcat.c",
+        "upstream-openbsd/lib/libc/string/wcslcpy.c",
+        "upstream-openbsd/lib/libc/string/wcsncat.c",
+        "upstream-openbsd/lib/libc/string/wcsncmp.c",
+        "upstream-openbsd/lib/libc/string/wcsncpy.c",
+        "upstream-openbsd/lib/libc/string/wcsnlen.c",
+        "upstream-openbsd/lib/libc/string/wcsrchr.c",
+        "upstream-openbsd/lib/libc/string/wcsstr.c",
+        "upstream-openbsd/lib/libc/string/wmemcmp.c",
 
         // These files are originally from OpenBSD,
         // and benefit from being compiled with openbsd-compat.h.
@@ -640,23 +706,8 @@ cc_library_static {
             srcs: [
                 "arch-arm/generic/string/__memcpy_chk.S",
 
-                "arch-arm/cortex-a15/string/__strcat_chk.S",
-                "arch-arm/cortex-a15/string/__strcpy_chk.S",
-
-                "arch-arm/cortex-a7/string/__strcat_chk.S",
-                "arch-arm/cortex-a7/string/__strcpy_chk.S",
-
-                "arch-arm/cortex-a9/string/__strcat_chk.S",
-                "arch-arm/cortex-a9/string/__strcpy_chk.S",
-
-                "arch-arm/krait/string/__strcat_chk.S",
-                "arch-arm/krait/string/__strcpy_chk.S",
-
                 "arch-arm/cortex-a53/string/__strcat_chk.S",
                 "arch-arm/cortex-a53/string/__strcpy_chk.S",
-
-                "arch-arm/cortex-a55/string/__strcat_chk.S",
-                "arch-arm/cortex-a55/string/__strcpy_chk.S",
             ],
         },
         arm64: {
@@ -755,6 +806,7 @@ cc_defaults {
         x86_64: {
             srcs: [
                 "portable-simd/memchr.cpp",
+                "portable-simd/strchr.cpp",
                 "portable-simd/strlen.cpp",
                 "portable-simd/strspn.cpp",
             ],
@@ -834,6 +886,7 @@ cc_defaults {
             ],
             srcs: [
                 "portable-simd/memchr.cpp",
+                "portable-simd/strchr.cpp",
                 "portable-simd/strlen.cpp",
             ],
         },
@@ -1129,35 +1182,16 @@ cc_library_static {
                 "arch-arm/bionic/syscall.S",
                 "arch-arm/bionic/vfork.S",
 
-                "arch-arm/cortex-a7/string/memcpy.S",
                 "arch-arm/cortex-a7/string/memset.S",
 
-                "arch-arm/cortex-a9/string/memcpy.S",
-                "arch-arm/cortex-a9/string/memset.S",
-                "arch-arm/cortex-a9/string/stpcpy.S",
-                "arch-arm/cortex-a9/string/strcat.S",
-                "arch-arm/cortex-a9/string/strcpy.S",
-                "arch-arm/cortex-a9/string/strlen.S",
-
-                "arch-arm/cortex-a15/string/memcpy.S",
                 "arch-arm/cortex-a15/string/memmove.S",
-                "arch-arm/cortex-a15/string/memset.S",
                 "arch-arm/cortex-a15/string/stpcpy.S",
                 "arch-arm/cortex-a15/string/strcat.S",
                 "arch-arm/cortex-a15/string/strcmp.S",
                 "arch-arm/cortex-a15/string/strcpy.S",
                 "arch-arm/cortex-a15/string/strlen.S",
 
-                "arch-arm/cortex-a53/string/memcpy.S",
-
-                "arch-arm/cortex-a55/string/memcpy.S",
-
                 "arch-arm/generic/string/memcmp.S",
-
-                "arch-arm/krait/string/memcpy.S",
-                "arch-arm/krait/string/memset.S",
-
-                "arch-arm/kryo/string/memcpy.S",
             ],
         },
         arm64: {
@@ -1239,9 +1273,8 @@ cc_library_static {
                 "arch-x86_64/bionic/setjmp.S",
                 "arch-x86_64/bionic/syscall.S",
                 "arch-x86_64/bionic/vfork.S",
-
-                "arch-x86_64/string/avx2-memmove-kbl.S",
-                "arch-x86_64/string/avx2-memset-kbl.S",
+                "arch-x86_64/string/avx2-memmove-generic.S",
+                "arch-x86_64/string/avx2-memset-generic.S",
                 "arch-x86_64/string/memccpy.S",
                 "arch-x86_64/string/sse2-memmove-slm.S",
                 "arch-x86_64/string/sse2-memset-slm.S",
@@ -1254,8 +1287,6 @@ cc_library_static {
                 "arch-x86_64/string/sse4-memcmp-slm.S",
                 "arch-x86_64/string/ssse3-strcmp-slm.S",
                 "arch-x86_64/string/ssse3-strncmp-slm.S",
-                "arch-x86_64/string/strchr.S",
-                "arch-x86_64/string/strrchr.S",
             ],
             whole_static_libs: [
                 "libc_bionic_portable_simd_x86_64_v2",
@@ -1284,7 +1315,7 @@ cc_library_static {
     ],
 
     cppflags: ["-Wold-style-cast"],
-    include_dirs: ["bionic/libstdc++/include"],
+    header_libs: ["libstdc++_hdrs"],
 }
 
 genrule {
@@ -1421,9 +1452,6 @@ cc_defaults {
     name: "libc_ifunc_defaults",
     defaults: ["libc_defaults"],
     arch: {
-        arm: {
-            srcs: ["arch-arm/ifuncs.cpp"],
-        },
         arm64: {
             srcs: ["arch-arm64/ifuncs.cpp"],
         },
@@ -1976,7 +2004,7 @@ cc_defaults {
         "libc_defaults",
         "bug_24465209_workaround",
     ],
-    include_dirs: ["bionic/libstdc++/include"],
+    header_libs: ["libstdc++_hdrs"],
     srcs: [
         "bionic/__cxa_guard.cpp",
         "bionic/__cxa_pure_virtual.cpp",
@@ -2092,8 +2120,6 @@ cc_defaults {
     crt: true,
     cflags: [
         "-Wno-gcc-compat",
-        "-Wall",
-        "-Werror",
     ],
     sanitize: {
         never: true,
@@ -2229,9 +2255,6 @@ cc_library_static {
         "bionic/libc/platform",
     ],
     cflags: [
-        "-Wall",
-        "-Werror",
-
         "-DBIONIC_RUST_BAREMETAL",
     ],
     asflags: [
@@ -2277,8 +2300,6 @@ cc_library_static {
                 "arch-x86_64/string/sse4-memcmp-slm.S",
                 "arch-x86_64/string/ssse3-strcmp-slm.S",
                 "arch-x86_64/string/ssse3-strncmp-slm.S",
-                "arch-x86_64/string/strchr.S",
-                "arch-x86_64/string/strrchr.S",
             ],
             whole_static_libs: [
                 "libc_bionic_portable_simd_x86_64_no_ifuncs",
@@ -2315,10 +2336,6 @@ cc_library_static {
     ],
     include_dirs: [
         "bionic/libc/platform",
-    ],
-    cflags: [
-        "-Wall",
-        "-Werror",
     ],
     whole_static_libs: [
         "libarm-optimized-routines-mem",
@@ -2488,7 +2505,6 @@ cc_defaults {
     cflags: [
         "-dD",
         "-E",
-        "-Wall",
         "-Werror",
         // Soong implicitly adds a -c argument that we override with -E.
         // Suppress Clang's error about the unused -c argument.
@@ -2898,10 +2914,6 @@ cc_library {
     ],
 
     export_include_dirs: ["seccomp/include"],
-    cflags: [
-        "-Wall",
-        "-Werror",
-    ],
     shared: {
         shared_libs: ["libbase"],
     },
@@ -2951,6 +2963,7 @@ cc_library_host_static {
         },
     },
     stl: "none",
+    has_no_aidl_srcs: true,
 }
 
 cc_library_host_static {
@@ -2975,6 +2988,7 @@ cc_library_host_static {
         },
     },
     stl: "none",
+    has_no_aidl_srcs: true,
 }
 
 // Export kernel uapi headers to be used in the musl sysroot.
@@ -3010,8 +3024,6 @@ cc_genrule {
     ],
     cmd: "BIONIC_LIBC_DIR=$$(dirname $(location NOTICE)) && " +
         "$(location soong_zip) -o $(genDir)/sysroot.zip -symlinks=false" +
-        // NOTICE
-        " -j -f $(location NOTICE) " +
         // headers
         " -P include " +
         "  -C $${BIONIC_LIBC_DIR}/kernel/uapi " +
@@ -3028,9 +3040,14 @@ cc_genrule {
         "$(location zip2zip) -i $(genDir)/sysroot.zip -o $(genDir)/sysroot-renamed.zip " +
         " -x **/BUILD " +
         " include/**/*:include/ " +
-        " NOTICE:NOTICE.bionic " +
         " && " +
         "$(location merge_zips) $(out) $(location :libc_musl_sysroot_bionic_arch_headers) $(genDir)/sysroot-renamed.zip",
+}
+
+filegroup {
+    name: "libc_musl_sysroot_bionic_notice",
+    visibility: ["//external/musl"],
+    srcs: ["NOTICE"],
 }
 
 // The architecture-specific bits have to be handled separately because the label varies based

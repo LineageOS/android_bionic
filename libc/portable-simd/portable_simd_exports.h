@@ -33,8 +33,12 @@
 extern "C" {
 
 // arm64
+char* portable_simd___strchr_chk_neon(const char*, int c, size_t n);
+char* portable_simd___strchr_chk_neon_mte(const char*, int c, size_t n);
 size_t portable_simd_strcspn_neon(const char*, const char*);
 size_t portable_simd_strcspn_neon_mte(const char*, const char*);
+char* portable_simd___strrchr_chk_neon(const char*, int c, size_t n);
+char* portable_simd___strrchr_chk_neon_mte(const char*, int c, size_t n);
 size_t portable_simd_strspn_neon(const char*, const char*);
 size_t portable_simd_strspn_neon_mte(const char*, const char*);
 size_t portable_simd_wcslen_neon(const wchar_t*);
@@ -47,11 +51,21 @@ void* portable_simd_memchr_sse(const void*, int, size_t);
 void* portable_simd_memchr_avx2(const void*, int, size_t);
 void* portable_simd_memrchr_sse(const void*, int, size_t);
 void* portable_simd_memrchr_avx2(const void*, int, size_t);
+char* portable_simd_strchr_avx2(const char*, int c);
+char* portable_simd_strchr_sse(const char*, int c);
+char* portable_simd___strchr_chk_avx2(const char*, int c, size_t n);
+char* portable_simd___strchr_chk_sse(const char*, int c, size_t n);
+char* portable_simd_strchrnul_avx2(const char*, int c);
+char* portable_simd_strchrnul_sse(const char*, int c);
 size_t portable_simd_strcspn_sse(const char*, const char*);
 size_t portable_simd_strlen_avx2(const char*);
 size_t portable_simd_strlen_sse(const char*);
 size_t portable_simd_strnlen_avx2(const char*, size_t);
 size_t portable_simd_strnlen_sse(const char*, size_t);
+char* portable_simd_strrchr_avx2(const char*, int c);
+char* portable_simd_strrchr_sse(const char*, int c);
+char* portable_simd___strrchr_chk_avx2(const char*, int c, size_t n);
+char* portable_simd___strrchr_chk_sse(const char*, int c, size_t n);
 size_t portable_simd_strspn_sse(const char*, const char*);
 size_t portable_simd_wcslen_avx2(const wchar_t*);
 size_t portable_simd_wcslen_sse(const wchar_t*);

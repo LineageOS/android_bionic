@@ -33,6 +33,8 @@
 #include <android-base/silent_death_test.h>
 #include <android-base/unique_fd.h>
 
+#include "utils.h"
+
 #define EXPECT_FDSAN_DEATH(expression, regex) \
   EXPECT_EXIT((android_fdsan_set_error_level(ANDROID_FDSAN_ERROR_LEVEL_FATAL), expression), \
               testing::KilledBySignal(SIGABRT), \
@@ -204,20 +206,30 @@ TEST_F(fdsan_DeathTest, unique_fd_unowned_close_after_move) {
 #endif
 }
 
-TEST_F(fdsan, vfork) {
+TEST_F(fdsan, clone) {
   android::base::unique_fd fd(open("/dev/null", O_RDONLY));
 
-  pid_t rc = vfork();
-  ASSERT_NE(-1, rc);
+  pid_t pid = clone(nullptr, nullptr, SIGCHLD, nullptr);
+  ASSERT_NE(-1, pid) << strerror(errno);
 
-  if (rc == 0) {
+  if (pid == 0) {
     close(fd.get());
     _exit(0);
   }
 
-  int status;
-  pid_t wait_result = waitpid(rc, &status, 0);
-  ASSERT_EQ(wait_result, rc);
-  ASSERT_TRUE(WIFEXITED(status));
-  ASSERT_EQ(0, WEXITSTATUS(status));
+  AssertChildExited(pid, 0);
+}
+
+TEST_F(fdsan, vfork) {
+  android::base::unique_fd fd(open("/dev/null", O_RDONLY));
+
+  pid_t pid = vfork();
+  ASSERT_NE(-1, pid) << strerror(errno);
+
+  if (pid == 0) {
+    close(fd.get());
+    _exit(0);
+  }
+
+  AssertChildExited(pid, 0);
 }

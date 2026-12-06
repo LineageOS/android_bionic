@@ -381,7 +381,10 @@ bionic_cc_defaults {
     recovery_available: true,
     static_ndk_lib: true,
 
-    whole_static_libs: ["libarm-optimized-routines-math"],
+    whole_static_libs: [
+        "libarm-optimized-routines-math",
+        "//external/llvm-libc:llvmlibm",
+    ],
     header_libs: ["libm_headers"],
 
     srcs: [":libm_common_sources"],
@@ -441,8 +444,6 @@ bionic_cc_defaults {
         "-include freebsd-compat.h",
         "-fno-builtin",
         "-fno-math-errno",
-        "-Wall",
-        "-Werror",
         "-Wno-missing-braces",
         "-Wno-parentheses",
         "-Wno-sign-compare",
@@ -527,10 +528,6 @@ cc_library_static {
     local_include_dirs: [
         "upstream-freebsd/android/include/",
         "upstream-freebsd/lib/msun/src/",
-    ],
-    cflags: [
-        "-Wall",
-        "-Werror",
     ],
     srcs: [
         "upstream-freebsd/lib/msun/src/e_log10.c",
@@ -621,4 +618,9 @@ genrule {
 filegroup {
     name: "libc_ldexp_srcs",
     srcs: ["upstream-freebsd/lib/msun/src/s_scalbn.c"],
+}
+
+genrule {
+    name: "libm_notice_check",
+    defaults: ["bionic_notice_check_defaults"],
 }

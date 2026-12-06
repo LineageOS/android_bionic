@@ -30,17 +30,25 @@
 #include <concepts>
 #include <limits>
 #include <numeric>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <android-base/silent_death_test.h>
+#include <android-base/test_utils.h>
 
 #include "buffer_tests.h"
 #include "utils.h"
 
 #if defined(NOFORTIFY)
 #define STRING_TEST string_nofortify
+#define STRING_DEATH_TEST string_death_nofortify
+using string_death_nofortify = SilentDeathTest;
 #else
 #define STRING_TEST string
+#define STRING_DEATH_TEST string_death
+using string_death = SilentDeathTest;
 #endif
 
 #if defined(__BIONIC__)
@@ -430,6 +438,23 @@ TEST(STRING_TEST, strchr_with_0) {
   const char* s = "01234";
   memcpy(buf, s, strlen(s) + 1);
   EXPECT_TRUE(strchr(buf, '\0') == (buf + strlen(s)));
+}
+
+TEST(STRING_TEST, strchr_int_to_char_cast) {
+  char buf[10];
+  buf[0] = static_cast<char>(0xff);
+  buf[1] = '\0';
+
+  // 0xff (255) and 0x1ff should both match the 0xff byte.
+  EXPECT_EQ(buf, strchr(buf, 0xff));
+  EXPECT_EQ(buf, strchr(buf, 0x1ff));
+
+#if !defined(NOFORTIFY)
+#if defined(__BIONIC__)
+  EXPECT_EQ(buf, __strchr_chk(buf, 0xff, 2));
+  EXPECT_EQ(buf, __strchr_chk(buf, 0x1ff, 2));
+#endif
+#endif
 }
 
 TEST(STRING_TEST, strchr_multiple) {
@@ -1150,10 +1175,11 @@ TEST(STRING_TEST, memset_align) {
 }
 
 static void DoStrlenTest(uint8_t* buf, size_t len) {
+  auto* s = reinterpret_cast<char*>(buf);
   if (len >= 1) {
     memset(buf, (32 + (len % 96)), len - 1);
     buf[len-1] = '\0';
-    ASSERT_EQ(len-1, strlen(reinterpret_cast<char*>(buf)));
+    ASSERT_EQ(len - 1, strlen(s));
   }
 }
 
@@ -1188,13 +1214,14 @@ TEST(STRING_TEST, strnlen_overread) {
   RunSingleBufferOverreadTest(DoStrnlenTest);
 }
 
-static void DoStrcpyTest(uint8_t* src, uint8_t* dst, size_t len) {
+static void DoStrcpyTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
   if (len >= 1) {
     memset(src, (32 + (len % 96)), len - 1);
     src[len-1] = '\0';
     memset(dst, 0, len);
-    ASSERT_EQ(dst, reinterpret_cast<uint8_t*>(strcpy(reinterpret_cast<char*>(dst),
-                                                     reinterpret_cast<char*>(src))));
+    ASSERT_EQ(dst, strcpy(dst, src));
     ASSERT_TRUE(memcmp(src, dst, len) == 0);
   }
 }
@@ -1207,14 +1234,108 @@ TEST(STRING_TEST, strcpy_overread) {
   RunSrcDstBufferOverreadTest(DoStrcpyTest);
 }
 
+static void DoStrncpyTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
+  if (len >= 1) {
+    // Verify no padding.
+    memset(src, 'a', len);
+    memset(dst, 'b', len);
+    ASSERT_EQ(dst, strncpy(dst, src, len));
+    ASSERT_TRUE(memcmp(src, dst, len) == 0);
+
+    // Verify exact \0 at the end.
+    memset(src, 'a', len);
+    src[len - 1] = '\0';
+    memset(dst, 'b', len);
+    ASSERT_EQ(dst, strncpy(dst, src, len));
+    ASSERT_TRUE(memcmp(src, dst, len) == 0);
+
+    // And verify nothing to copy (so all padding).
+    memset(src, '\0', len);
+    memset(dst, 'b', len);
+    ASSERT_EQ(dst, strncpy(dst, src, len));
+    ASSERT_TRUE(memcmp(src, dst, len) == 0);
+  }
+}
+
+TEST(STRING_TEST, strncpy_align) {
+  RunSrcDstBufferAlignTest(LARGE, DoStrncpyTest);
+}
+
+TEST(STRING_TEST, strncpy_overread) {
+  RunSrcDstBufferOverreadTest(DoStrncpyTest);
+}
+
+#if !defined(NOFORTIFY)
+#if defined(__BIONIC__)
+static void DoStrcpyChkTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
+  if (len >= 1) {
+    memset(src, 'a', len);
+    src[len - 1] = '\0';
+    memset(dst, 'b', len);
+    ASSERT_EQ(dst, __builtin___strcpy_chk(dst, src, len));
+    ASSERT_TRUE(memcmp(src, dst, len) == 0);
+  }
+}
+
+static void DoStrncpyChk2Test(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
+  if (len >= 1) {
+    memset(src, 'a', len - 1);
+    src[len - 1] = '\0';
+    memset(dst, 'b', len);
+    ASSERT_EQ(dst, __strncpy_chk2(dst, src, len, len, len));
+    ASSERT_TRUE(memcmp(src, dst, len) == 0);
+  }
+}
+#endif  // __BIONIC__
+
+TEST(STRING_TEST, strcpy_chk_align) {
+#if defined(__BIONIC__)
+  RunSrcDstBufferAlignTest(LARGE, DoStrcpyChkTest);
+#else   // __BIONIC__
+  GTEST_SKIP() << "strcpy_chk_align tests not available";
+#endif  // __BIONIC__
+}
+
+TEST(STRING_TEST, strcpy_chk_overread) {
+#if defined(__BIONIC__)
+  RunSrcDstBufferOverreadTest(DoStrcpyChkTest);
+#else   // __BIONIC__
+  GTEST_SKIP() << "strcpy_chk_overread tests not available";
+#endif  // __BIONIC__
+}
+
+TEST(STRING_TEST, strncpy_chk2_align) {
+#if defined(__BIONIC__)
+  RunSrcDstBufferAlignTest(LARGE, DoStrncpyChk2Test);
+#else   // __BIONIC__
+  GTEST_SKIP() << "strncpy_chk2_align tests not available";
+#endif  // __BIONIC__
+}
+
+TEST(STRING_TEST, strncpy_chk2_overread) {
+#if defined(__BIONIC__)
+  RunSrcDstBufferOverreadTest(DoStrncpyChk2Test);
+#else   // __BIONIC__
+  GTEST_SKIP() << "strncpy_chk2_overread tests not available";
+#endif  // __BIONIC__
+}
+#endif  // !NOFORTIFY
+
 #if defined(STRLCPY_SUPPORTED)
-static void DoStrlcpyTest(uint8_t* src, uint8_t* dst, size_t len) {
+static void DoStrlcpyTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
   if (len >= 1) {
     memset(src, (32 + (len % 96)), len - 1);
     src[len-1] = '\0';
     memset(dst, 0, len);
-    ASSERT_EQ(len-1, strlcpy(reinterpret_cast<char*>(dst),
-                             reinterpret_cast<char*>(src), len));
+    ASSERT_EQ(len - 1, strlcpy(dst, src, len));
     ASSERT_TRUE(memcmp(src, dst, len) == 0);
   }
 }
@@ -1236,14 +1357,14 @@ TEST(STRING_TEST, strlcpy_overread) {
 #endif
 }
 
-
-static void DoStpcpyTest(uint8_t* src, uint8_t* dst, size_t len) {
+static void DoStpcpyTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
   if (len >= 1) {
     memset(src, (32 + (len % 96)), len - 1);
     src[len-1] = '\0';
     memset(dst, 0, len);
-    ASSERT_EQ(dst+len-1, reinterpret_cast<uint8_t*>(stpcpy(reinterpret_cast<char*>(dst),
-                                                           reinterpret_cast<char*>(src))));
+    ASSERT_EQ(dst + len - 1, stpcpy(dst, src));
     ASSERT_TRUE(memcmp(src, dst, len) == 0);
   }
 }
@@ -1270,7 +1391,9 @@ static size_t LargeSetIncrement(size_t len) {
 
 #define STRCAT_DST_LEN  64
 
-static void DoStrcatTest(uint8_t* src, uint8_t* dst, size_t len) {
+static void DoStrcatTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
   if (len >= 1) {
     int value = 32 + (len % 96);
     memset(src, value, len - 1);
@@ -1287,8 +1410,7 @@ static void DoStrcatTest(uint8_t* src, uint8_t* dst, size_t len) {
         memset(dst, value2, i-1);
         memset(dst+i-1, 0, len-i);
         src[len-i] = '\0';
-        ASSERT_EQ(dst, reinterpret_cast<uint8_t*>(strcat(reinterpret_cast<char*>(dst),
-                                                         reinterpret_cast<char*>(src))));
+        ASSERT_EQ(dst, strcat(dst, src));
         ASSERT_TRUE(memcmp(dst, cmp_buf, i-1) == 0);
         ASSERT_TRUE(memcmp(src, dst+i-1, len-i+1) == 0);
         // This is an expensive loop, so don't loop through every value,
@@ -1301,8 +1423,7 @@ static void DoStrcatTest(uint8_t* src, uint8_t* dst, size_t len) {
       }
     } else {
       dst[0] = '\0';
-      ASSERT_EQ(dst, reinterpret_cast<uint8_t*>(strcat(reinterpret_cast<char*>(dst),
-                                                       reinterpret_cast<char*>(src))));
+      ASSERT_EQ(dst, strcat(dst, src));
       ASSERT_TRUE(memcmp(src, dst, len) == 0);
     }
   }
@@ -1316,8 +1437,52 @@ TEST(STRING_TEST, strcat_overread) {
   RunSrcDstBufferOverreadTest(DoStrcatTest);
 }
 
+static void DoStrncatTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
+  if (len >= 1) {
+    int value = 32 + (len % 96);
+    memset(src, value, len - 1);
+    src[len - 1] = '\0';
+
+    if (len >= STRCAT_DST_LEN) {
+      // Make sure dst string contains a different value then the src string.
+      int value2 = 32 + (value + 2) % 96;
+      for (size_t i = 1; i <= STRCAT_DST_LEN;) {
+        memset(dst, value2, i - 1);
+        dst[i - 1] = '\0';
+        size_t n = len - i;
+        ASSERT_EQ(dst, strncat(dst, src, n));
+        ASSERT_TRUE(memcmp(src, dst + i - 1, n) == 0);
+        ASSERT_EQ('\0', dst[i - 1 + n]);
+        // This is an expensive loop, so don't loop through every value,
+        // get to a certain size and then start doubling.
+        if (i < 16) {
+          i++;
+        } else {
+          i <<= 1;
+        }
+      }
+    } else {
+      dst[0] = '\0';
+      ASSERT_EQ(dst, strncat(dst, src, len - 1));
+      ASSERT_TRUE(memcmp(src, dst, len) == 0);
+    }
+  }
+}
+
+TEST(STRING_TEST, strncat_align) {
+  RunSrcDstBufferAlignTest(MEDIUM, DoStrncatTest, LargeSetIncrement);
+}
+
+TEST(STRING_TEST, strncat_overread) {
+  RunSrcDstBufferOverreadTest(DoStrncatTest);
+}
+
 #if defined(STRLCAT_SUPPORTED)
-static void DoStrlcatTest(uint8_t* src, uint8_t* dst, size_t len) {
+static void DoStrlcatTest(uint8_t* src_raw, uint8_t* dst_raw, size_t len) {
+  auto* src = reinterpret_cast<char*>(src_raw);
+  auto* dst = reinterpret_cast<char*>(dst_raw);
   if (len >= 1) {
     int value = 32 + (len % 96);
     memset(src, value, len - 1);
@@ -1334,8 +1499,7 @@ static void DoStrlcatTest(uint8_t* src, uint8_t* dst, size_t len) {
         memset(dst, value2, i-1);
         memset(dst+i-1, 0, len-i);
         src[len-i] = '\0';
-        ASSERT_EQ(len-1, strlcat(reinterpret_cast<char*>(dst),
-                                 reinterpret_cast<char*>(src), len));
+        ASSERT_EQ(len - 1, strlcat(dst, src, len));
         ASSERT_TRUE(memcmp(dst, cmp_buf, i-1) == 0);
         ASSERT_TRUE(memcmp(src, dst+i-1, len-i+1) == 0);
         // This is an expensive loop, so don't loop through every value,
@@ -1348,8 +1512,7 @@ static void DoStrlcatTest(uint8_t* src, uint8_t* dst, size_t len) {
       }
     } else {
       dst[0] = '\0';
-      ASSERT_EQ(len-1, strlcat(reinterpret_cast<char*>(dst),
-                               reinterpret_cast<char*>(src), len));
+      ASSERT_EQ(len - 1, strlcat(dst, src, len));
       ASSERT_TRUE(memcmp(src, dst, len) == 0);
     }
   }
@@ -1372,26 +1535,28 @@ TEST(STRING_TEST, strlcat_overread) {
 #endif
 }
 
-static void DoStrcmpTest(uint8_t* buf1, uint8_t* buf2, size_t len) {
+static void DoStrcmpTest(uint8_t* buf1_raw, uint8_t* buf2_raw, size_t len) {
+  auto* buf1 = reinterpret_cast<char*>(buf1_raw);
+  auto* buf2 = reinterpret_cast<char*>(buf2_raw);
   if (len >= 1) {
     memset(buf1, (32 + (len % 96)), len - 1);
     buf1[len-1] = '\0';
     memset(buf2, (32 + (len % 96)), len - 1);
     buf2[len-1] = '\0';
-    ASSERT_EQ(0, strcmp(reinterpret_cast<char*>(buf1),
-                        reinterpret_cast<char*>(buf2)));
+    ASSERT_EQ(0, strcmp(buf1, buf2));
   }
 }
 
-static void DoStrcmpFailTest(uint8_t* buf1, uint8_t* buf2, size_t len1, size_t len2) {
+static void DoStrcmpFailTest(uint8_t* buf1_raw, uint8_t* buf2_raw, size_t len1, size_t len2) {
+  auto* buf1 = reinterpret_cast<char*>(buf1_raw);
+  auto* buf2 = reinterpret_cast<char*>(buf2_raw);
   // Do string length differences.
   int c = (32 + (len1 % 96));
   memset(buf1, c, len1 - 1);
   buf1[len1-1] = '\0';
   memset(buf2, c, len2 - 1);
   buf2[len2-1] = '\0';
-  ASSERT_NE(0, strcmp(reinterpret_cast<char*>(buf1),
-                      reinterpret_cast<char*>(buf2)));
+  ASSERT_NE(0, strcmp(buf1, buf2));
 
   // Do single character differences.
   size_t len;
@@ -1407,13 +1572,11 @@ static void DoStrcmpFailTest(uint8_t* buf1, uint8_t* buf2, size_t len1, size_t l
     int diff_c = (c + 1) % 96;
 
     buf1[len-2] = diff_c;
-    ASSERT_NE(0, strcmp(reinterpret_cast<char*>(buf1),
-                        reinterpret_cast<char*>(buf2)));
+    ASSERT_NE(0, strcmp(buf1, buf2));
 
     buf1[len-2] = c;
     buf2[len-2] = diff_c;
-    ASSERT_NE(0, strcmp(reinterpret_cast<char*>(buf1),
-                        reinterpret_cast<char*>(buf2)));
+    ASSERT_NE(0, strcmp(buf1, buf2));
   }
 }
 
@@ -1492,29 +1655,27 @@ TEST(STRING_TEST, memchr_overread) {
 
 template <typename Fn>
   requires std::invocable<Fn, const char*, int>
-static void DoStrchrTestImpl(uint8_t* buf, size_t len, Fn strchr_fn) {
+static void DoStrchrTestImpl(uint8_t* buf_raw, size_t len, Fn strchr_fn) {
+  auto* buf = reinterpret_cast<char*>(buf_raw);
   if (len >= 1) {
     char value = 32 + (len % 96);
     char search_value = 33 + (len % 96);
     memset(buf, value, len - 1);
     buf[len - 1] = '\0';
     // The buffer does not contain the search value.
-    ASSERT_EQ(nullptr, strchr_fn(reinterpret_cast<char*>(buf), search_value));
+    ASSERT_EQ(nullptr, strchr_fn(buf, search_value));
     // Search for the special '\0' character.
-    ASSERT_EQ(reinterpret_cast<char*>(&buf[len - 1]),
-              strchr_fn(reinterpret_cast<char*>(buf), '\0'));
+    ASSERT_EQ(buf + len - 1, strchr_fn(buf, '\0'));
     if (len >= 2) {
       buf[0] = search_value;
       // The search value is the first element in the buffer.
-      ASSERT_EQ(reinterpret_cast<char*>(&buf[0]),
-                strchr_fn(reinterpret_cast<char*>(buf), search_value));
+      ASSERT_EQ(buf, strchr_fn(buf, search_value));
 
       buf[0] = value;
       buf[len - 2] = search_value;
       // The search value is the second to last element in the buffer.
       // The last element is the '\0' character.
-      ASSERT_EQ(reinterpret_cast<char*>(&buf[len - 2]),
-                strchr_fn(reinterpret_cast<char*>(buf), search_value));
+      ASSERT_EQ(buf + len - 2, strchr_fn(buf, search_value));
     }
   }
 }
@@ -1533,29 +1694,27 @@ TEST(STRING_TEST, strchr_overread) {
 
 template <typename Fn>
   requires std::invocable<Fn, const char*, int>
-static void DoStrrchrTestImpl(uint8_t* buf, size_t len, Fn strrchr_fn) {
+static void DoStrrchrTestImpl(uint8_t* buf_raw, size_t len, Fn strrchr_fn) {
+  auto* buf = reinterpret_cast<char*>(buf_raw);
   if (len >= 1) {
     char value = 32 + (len % 96);
     char search_value = 33 + (len % 96);
     memset(buf, value, len - 1);
     buf[len - 1] = '\0';
     // The buffer does not contain the search value.
-    ASSERT_EQ(nullptr, strrchr_fn(reinterpret_cast<char*>(buf), search_value));
+    ASSERT_EQ(nullptr, strrchr_fn(buf, search_value));
     // Search for the special '\0' character.
-    ASSERT_EQ(reinterpret_cast<char*>(&buf[len - 1]),
-              strrchr_fn(reinterpret_cast<char*>(buf), '\0'));
+    ASSERT_EQ(buf + len - 1, strrchr_fn(buf, '\0'));
     if (len >= 2) {
       buf[0] = search_value;
       // The search value is the first element in the buffer.
-      ASSERT_EQ(reinterpret_cast<char*>(&buf[0]),
-                strrchr_fn(reinterpret_cast<char*>(buf), search_value));
+      ASSERT_EQ(buf, strrchr_fn(buf, search_value));
 
       buf[0] = value;
       buf[len - 2] = search_value;
       // The search value is the second to last element in the buffer.
       // The last element is the '\0' character.
-      ASSERT_EQ(reinterpret_cast<char*>(&buf[len - 2]),
-                strrchr_fn(reinterpret_cast<char*>(buf), search_value));
+      ASSERT_EQ(buf + len - 2, strrchr_fn(buf, search_value));
     }
   }
 }
@@ -1619,23 +1778,26 @@ TEST(STRING_TEST, strrchr_chk_overread) {
 #endif  // !NOFORTIFY
 
 #if !defined(NOFORTIFY)
-TEST(STRING_TEST, strchr_chk_bounds) {
+TEST_F(STRING_DEATH_TEST, strchr_chk_bounds) {
 #if defined(__BIONIC__)
   char buf[32];
   memset(buf, 'A', sizeof(buf) - 1);
   buf[31] = '\0';
 
   buf[16] = 'X';
-  EXPECT_DEATH(__strchr_chk(buf, 'X', 16), "strchr: prevented read past end of buffer");
+  EXPECT_DEATH(android::base::DoNotOptimize(__strchr_chk(buf, 'X', 16)),
+               "strchr: prevented read past end of buffer");
   EXPECT_EQ(__strchr_chk(buf, 'X', 17), buf + 16);
 
   buf[16] = 'A';
   buf[20] = 'X';
-  EXPECT_DEATH(__strchr_chk(buf, 'X', 16), "strchr: prevented read past end of buffer");
+  EXPECT_DEATH(android::base::DoNotOptimize(__strchr_chk(buf, 'X', 16)),
+               "strchr: prevented read past end of buffer");
 
   buf[20] = 'A';
   buf[16] = '\0';
-  EXPECT_DEATH(__strchr_chk(buf, 'X', 16), "strchr: prevented read past end of buffer");
+  EXPECT_DEATH(android::base::DoNotOptimize(__strchr_chk(buf, 'X', 16)),
+               "strchr: prevented read past end of buffer");
   EXPECT_EQ(__strchr_chk(buf, 'X', 17), nullptr);
 #else   // __BIONIC__
   GTEST_SKIP() << "strchr_chk_bounds tests not available";
@@ -1644,7 +1806,7 @@ TEST(STRING_TEST, strchr_chk_bounds) {
 #endif  // !NOFORTIFY
 
 #if !defined(NOFORTIFY)
-TEST(STRING_TEST, strrchr_chk_bounds) {
+TEST_F(STRING_DEATH_TEST, strrchr_chk_bounds) {
 #if defined(__BIONIC__)
   char buf[32];
   memset(buf, 'A', sizeof(buf));
@@ -1652,19 +1814,85 @@ TEST(STRING_TEST, strrchr_chk_bounds) {
 
   buf[16] = 'X';
   buf[17] = '\0';
-  EXPECT_DEATH(__strrchr_chk(buf, 'X', 17), "strrchr: prevented read past end of buffer");
+  EXPECT_DEATH(android::base::DoNotOptimize(__strrchr_chk(buf, 'X', 17)),
+               "strrchr: prevented read past end of buffer");
   EXPECT_EQ(__strrchr_chk(buf, 'X', 18), buf + 16);
   buf[16] = 'A';
   buf[17] = 'A';
   buf[20] = 'X';
-  EXPECT_DEATH(__strrchr_chk(buf, 'X', 16), "strrchr: prevented read past end of buffer");
+  EXPECT_DEATH(android::base::DoNotOptimize(__strrchr_chk(buf, 'X', 16)),
+               "strrchr: prevented read past end of buffer");
 
   buf[20] = 'A';
   buf[16] = '\0';
-  EXPECT_DEATH(__strrchr_chk(buf, 'X', 16), "strrchr: prevented read past end of buffer");
+  EXPECT_DEATH(android::base::DoNotOptimize(__strrchr_chk(buf, 'X', 16)),
+               "strrchr: prevented read past end of buffer");
   EXPECT_EQ(__strrchr_chk(buf, 'X', 17), nullptr);
 #else   // __BIONIC__
   GTEST_SKIP() << "strrchr_chk_bounds tests not available";
+#endif  // __BIONIC__
+}
+#endif  // !NOFORTIFY
+
+#if !defined(NOFORTIFY)
+TEST_F(STRING_DEATH_TEST, strcpy_chk_bounds) {
+#if defined(__BIONIC__)
+  char src[32];
+  char dst[32];
+  memset(src, 'A', sizeof(src));
+  src[31] = '\0';
+
+  // Note that this must match failures from _both_ `__check_buffer_access` and
+  // `__strcpy_chk_fail` - the latter is called from asm (b/500140045)
+  EXPECT_DEATH(__builtin___strcpy_chk(dst, src, 31),
+               "strcpy: prevented (32-byte write into|write past end of) 31-byte buffer");
+  EXPECT_EQ(dst, __builtin___strcpy_chk(dst, src, 32));
+#else   // __BIONIC__
+  GTEST_SKIP() << "strcpy_chk_bounds tests not available";
+#endif  // __BIONIC__
+}
+#endif  // !NOFORTIFY
+
+#if !defined(NOFORTIFY)
+TEST_F(STRING_DEATH_TEST, strncpy_chk2_bounds) {
+#if defined(__BIONIC__)
+  char src[32];
+  char dst[32];
+  memset(src, 'a', sizeof(src));
+  src[31] = '\0';
+
+  EXPECT_DEATH(__strncpy_chk2(dst, src, 16, 32, 15),
+               "strncpy: detected read past end of 15-byte buffer");
+  EXPECT_DEATH(__strncpy_chk2(dst, src, 33, 32, 32),
+               "strncpy: prevented 33-byte write into 32-byte buffer");
+  EXPECT_DEATH(__strncpy_chk2(dst, src, 32, 32, 10),
+               "strncpy: detected read past end of 10-byte buffer");
+
+  memset(dst, 'b', sizeof(dst));
+  ASSERT_EQ(dst, __strncpy_chk2(dst, src, 32, 32, 32));
+  ASSERT_EQ(0, memcmp(dst, src, 32));
+
+  memset(dst, 'b', sizeof(dst));
+  ASSERT_EQ(dst, __strncpy_chk2(dst, src, 16, 32, 16));
+
+  {
+    std::vector<char> expected;
+    expected.append_range(std::views::repeat('a', 16));
+    expected.append_range(std::views::repeat('b', 16));
+    ASSERT_EQ(0, memcmp(dst, expected.data(), 32));
+  }
+
+  memset(dst, 'b', sizeof(dst));
+  src[9] = '\0';
+  ASSERT_EQ(dst, __strncpy_chk2(dst, src, 32, 32, 10));
+  {
+    std::vector<char> expected;
+    expected.append_range(std::views::repeat('a', 9));
+    expected.append_range(std::views::repeat('\0', 23));
+    ASSERT_EQ(0, memcmp(dst, expected.data(), 32));
+  }
+#else   // __BIONIC__
+  GTEST_SKIP() << "strncpy_chk2_bounds tests not available";
 #endif  // __BIONIC__
 }
 #endif  // !NOFORTIFY
@@ -2187,3 +2415,69 @@ TEST(STRING_TEST, strtok_r) {
   EXPECT_STREQ("world", strtok_r(nullptr, "\x80", &p));
   EXPECT_EQ(nullptr, strtok_r(nullptr, "\x80", &p));
 }
+
+// https://github.com/android/ndk/issues/2240
+#if !defined(NOFORTIFY)
+TEST(STRING_TEST, __stpncpy_chk2_return_value) {
+#if defined(__BIONIC__)
+  char buffer[32];
+
+  size_t dst_len = sizeof(buffer);
+  char* p = __stpncpy_chk2(buffer, "prefix_", dst_len, dst_len, sizeof("prefix_"));
+  ASSERT_EQ('\0', *p);
+  dst_len -= strlen("prefix_");
+
+  p = __stpncpy_chk2(p, "suffix", dst_len, dst_len, sizeof("suffix"));
+  ASSERT_EQ('\0', *p);
+
+  ASSERT_STREQ("prefix_suffix", buffer);
+#else
+  GTEST_SKIP() << "__strncpy_chk2() not available";
+#endif
+}
+#endif
+
+#if !defined(NOFORTIFY)
+TEST_F(STRING_DEATH_TEST, __stpncpy_chk2_bounds) {
+#if defined(__BIONIC__) && !defined(NOFORTIFY)
+  char src[32];
+  char dst[32];
+  memset(src, 'a', sizeof(src));
+  src[31] = '\0';
+
+  EXPECT_DEATH(__stpncpy_chk2(dst, src, 16, 32, 15),
+               "stpncpy: detected read past end of 15-byte buffer");
+  EXPECT_DEATH(__stpncpy_chk2(dst, src, 33, 32, 32),
+               "stpncpy: prevented 33-byte write into 32-byte buffer");
+  EXPECT_DEATH(__stpncpy_chk2(dst, src, 32, 32, 10),
+               "stpncpy: detected read past end of 10-byte buffer");
+
+  memset(dst, 'b', sizeof(dst));
+  ASSERT_EQ(dst + 31, __stpncpy_chk2(dst, src, 32, 32, 32));
+  ASSERT_EQ(0, memcmp(dst, src, 32));
+
+  memset(dst, 'b', sizeof(dst));
+  ASSERT_EQ(dst + 16, __stpncpy_chk2(dst, src, 16, 32, 16));
+
+  {
+    std::vector<char> expected;
+    expected.append_range(std::views::repeat('a', 16));
+    expected.append_range(std::views::repeat('b', 16));
+    ASSERT_EQ(0, memcmp(dst, expected.data(), 32));
+  }
+
+  memset(dst, 'b', sizeof(dst));
+  src[9] = '\0';
+  ASSERT_EQ(dst + 9, __stpncpy_chk2(dst, src, 32, 32, 10));
+  {
+    std::vector<char> expected;
+    expected.append_range(std::views::repeat('a', 9));
+    expected.append_range(std::views::repeat('\0', 23));
+    ASSERT_EQ(0, memcmp(dst, expected.data(), 32));
+  }
+#else
+  GTEST_SKIP() << "__strncpy_chk2() not available";
+#endif
+}
+#endif  // !NOFORTIFY
+

@@ -565,17 +565,13 @@ TEST(UNISTD_TEST, syncfs) {
 
 TEST(UNISTD_TEST, _Fork) {
 #if defined(__BIONIC__)
-  pid_t rc = _Fork();
-  ASSERT_NE(-1, rc);
-  if (rc == 0) {
+  pid_t pid = _Fork();
+  ASSERT_NE(-1, pid);
+  if (pid == 0) {
     _exit(66);
   }
 
-  int status;
-  pid_t wait_result = waitpid(rc, &status, 0);
-  ASSERT_EQ(wait_result, rc);
-  ASSERT_TRUE(WIFEXITED(status));
-  ASSERT_EQ(66, WEXITSTATUS(status));
+  AssertChildExited(pid, 66);
 #endif
 }
 
@@ -588,9 +584,9 @@ TEST(UNISTD_TEST, vfork) {
   ASSERT_EQ(syscall(__NR_getpid), cached_pid);
   ASSERT_FALSE(self->is_vforked());
 
-  pid_t rc = vfork();
-  ASSERT_NE(-1, rc);
-  if (rc == 0) {
+  pid_t pid = vfork();
+  ASSERT_NE(-1, pid);
+  if (pid == 0) {
     if (self->get_cached_pid(&cached_pid)) {
       const char* error = "__get_thread()->cached_pid_ set after vfork\n";
       write(STDERR_FILENO, error, strlen(error));
@@ -608,12 +604,7 @@ TEST(UNISTD_TEST, vfork) {
     ASSERT_TRUE(self->get_cached_pid(&cached_pid));
     ASSERT_EQ(syscall(__NR_getpid), cached_pid);
     ASSERT_FALSE(self->is_vforked());
-
-    int status;
-    pid_t wait_result = waitpid(rc, &status, 0);
-    ASSERT_EQ(wait_result, rc);
-    ASSERT_TRUE(WIFEXITED(status));
-    ASSERT_EQ(0, WEXITSTATUS(status));
+    AssertChildExited(pid, 0);
   }
 #endif
 }
@@ -1742,6 +1733,52 @@ TEST(UNISTD_TEST, fexecve_args) {
 
   eth.Run([&]() { fexecve(printenv_fd, eth.GetArgs(), eth.GetEnv()); }, 0, expected_output.c_str());
   close(printenv_fd);
+}
+
+TEST(UNISTD_TEST, execveat_failure) {
+#if defined(__GLIBC__)
+  GTEST_SKIP() << "needs glibc 2.35";
+#else
+  ExecTestHelper eth;
+  int fd = open("/", O_RDONLY);
+  ASSERT_NE(-1, fd);
+  ASSERT_ERRNO_FAILURE(EACCES, -1, execveat(fd, "", eth.GetArgs(), eth.GetEnv(), AT_EMPTY_PATH));
+  close(fd);
+#endif
+}
+
+TEST(UNISTD_TEST, execveat_bad_fd) {
+#if defined(__GLIBC__)
+  GTEST_SKIP() << "needs glibc 2.35";
+#else
+  ExecTestHelper eth;
+  ASSERT_ERRNO_FAILURE(EBADF, -1, execveat(-1, "", eth.GetArgs(), eth.GetEnv(), AT_EMPTY_PATH));
+#endif
+}
+
+TEST(UNISTD_TEST, execveat_args) {
+#if defined(__GLIBC__)
+  GTEST_SKIP() << "needs glibc 2.35";
+#else
+  // Test basic argument passing and an absolute path.
+  ExecTestHelper eth;
+  eth.SetArgs({"echo", "hello", "world", nullptr});
+  eth.Run([&]() { execveat(AT_FDCWD, BIN_DIR "echo", eth.GetArgs(), eth.GetEnv(), 0); }, 0,
+          "hello world\n");
+
+  // Test environment variables too, and a relative path.
+  int printenv_fd = open(BIN_DIR "printenv", O_RDONLY | O_CLOEXEC);
+  ASSERT_NE(-1, printenv_fd);
+  eth.SetArgs({"printenv", nullptr});
+  eth.SetEnv({"A=B", nullptr});
+
+  std::string expected_output("A=B\n");
+  append_llvm_cov_env_var(expected_output);
+
+  eth.Run([&]() { execveat(printenv_fd, "", eth.GetArgs(), eth.GetEnv(), AT_EMPTY_PATH); }, 0,
+          expected_output.c_str());
+  close(printenv_fd);
+#endif
 }
 
 TEST(UNISTD_TEST, getlogin_r) {

@@ -40,7 +40,6 @@
 #include "libc_init_common.h"
 #include "platform/bionic/macros.h"
 #include "platform/bionic/page.h"
-#include "platform/bionic/reserved_signals.h"
 #include "private/KernelArgumentBlock.h"
 #include "private/bionic_call_ifunc_resolver.h"
 #include "private/bionic_elf_tls.h"
@@ -113,8 +112,18 @@ static void apply_gnu_relro() {
     ElfW(Addr) seg_page_start = page_start(phdr->p_vaddr);
     ElfW(Addr) seg_page_end = page_end(phdr->p_vaddr + phdr->p_memsz);
 
-    // Check return value here? What do we do if we fail?
-    mprotect(reinterpret_cast<void*>(seg_page_start), seg_page_end - seg_page_start, PROT_READ);
+    void* relro = reinterpret_cast<void*>(seg_page_start);
+    size_t relro_size = seg_page_end - seg_page_start;
+    if (mprotect(relro, relro_size, PROT_READ) == -1) {
+      async_safe_fatal("can't protect RELRO: mprotect(%p, %zu, PROT_READ) failed: %m",
+                       relro, relro_size);
+    }
+#if defined(__LP64__)
+    if (mseal(relro, relro_size, 0) == -1 && errno != ENOSYS) {
+      async_safe_fatal("can't seal RELRO: mseal(%p, %zu, 0) failed: %m",
+                       relro, relro_size);
+    }
+#endif
   }
 }
 
@@ -148,15 +157,6 @@ static void layout_static_tls(KernelArgumentBlock& args) {
   layout.finish_layout();
 }
 
-void __libc_init_profiling_handlers() {
-  // The dynamic variant of this function is more interesting, but this
-  // at least ensures that static binaries aren't killed by the kernel's
-  // default disposition for these two real-time signals that would have
-  // handlers installed if this was a dynamic binary.
-  signal(BIONIC_SIGNAL_PROFILER, SIG_IGN);
-  signal(BIONIC_SIGNAL_ART_PROFILER, SIG_IGN);
-}
-
 __attribute__((no_sanitize("memtag"))) __noreturn static void __real_libc_init(
     KernelArgumentBlock& args, void* raw_args [[maybe_unused]],
     int (*main)(int, char**, char**), structors_array_t const* const structors,
@@ -171,7 +171,7 @@ __attribute__((no_sanitize("memtag"))) __noreturn static void __real_libc_init(
   layout_static_tls(args);
   __libc_init_main_thread_final();
   __libc_init_common();
-#if !__has_feature(hwaddress_sanitizer)
+#if defined(__aarch64__) && !__has_feature(hwaddress_sanitizer)
   __libc_init_mte(/*memtag_dynamic_entries=*/nullptr,
                   reinterpret_cast<ElfW(Phdr)*>(getauxval(AT_PHDR)), getauxval(AT_PHNUM),
                   /*load_bias = */ 0);
@@ -179,7 +179,6 @@ __attribute__((no_sanitize("memtag"))) __noreturn static void __real_libc_init(
 #endif
   __libc_init_scudo();
   __libc_globals.mutate(__libc_init_malloc);
-  __libc_init_profiling_handlers();
   __libc_init_fork_handler();
 
   call_ifunc_resolvers();
@@ -195,7 +194,7 @@ __attribute__((no_sanitize("memtag"))) __noreturn static void __real_libc_init(
   if (structors->fini_array_count > 0) {
     __cxa_atexit(call_fini_array, const_cast<structors_array_t*>(structors), nullptr);
   }
-#if !__has_feature(hwaddress_sanitizer)
+#if defined(__aarch64__) && !__has_feature(hwaddress_sanitizer)
   __libc_init_mte_late();
 #endif
 

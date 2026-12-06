@@ -29,25 +29,37 @@
 #include <android-base/unique_fd.h>
 
 #include "NativeInfo.h"
+#include "Utils.h"
+
+constexpr size_t kMapPath = 128;
+static char g_maps_file[kMapPath] = "/proc/self/maps";
+
+void NativeSetMapsFile(const char* maps_file) {
+  strncpy(g_maps_file, maps_file, sizeof(g_maps_file));
+}
 
 void NativeFormatFloat(char* buffer, size_t buffer_len, uint64_t value, uint64_t divisor) {
   uint64_t hundreds = ((((value % divisor) * 1000) / divisor) + 5) / 10;
-  snprintf(buffer, buffer_len, "%" PRIu64 ".%02" PRIu64, value / divisor, hundreds);
+  uint64_t whole = value / divisor;
+
+  // Handle carry-over if fractional part rounded up to 100
+  if (hundreds >= 100) {
+    whole += 1;
+    hundreds -= 100;
+  }
+
+  snprintf(buffer, buffer_len, "%" PRIu64 ".%02" PRIu64, whole, hundreds);
 }
 
-// This function is not re-entrant since it uses a static buffer for
-// the line data.
-void NativeGetInfo(int smaps_fd, size_t* rss_bytes, size_t* va_bytes) {
+void NativeGetInfo(int maps_fd, size_t* rss_bytes, size_t* va_bytes) {
   size_t total_rss_bytes = 0;
   size_t total_va_bytes = 0;
-  bool native_map = false;
 
-  char buf[1024];
+  char buf[4096];
   size_t buf_start = 0;
   size_t buf_bytes = 0;
   while (true) {
-    ssize_t bytes =
-        TEMP_FAILURE_RETRY(read(smaps_fd, buf + buf_bytes, sizeof(buf) - buf_bytes - 1));
+    ssize_t bytes = TEMP_FAILURE_RETRY(read(maps_fd, buf + buf_bytes, sizeof(buf) - buf_bytes - 1));
     if (bytes <= 0) {
       break;
     }
@@ -60,7 +72,6 @@ void NativeGetInfo(int smaps_fd, size_t* rss_bytes, size_t* va_bytes) {
       *newline = '\0';
       uintptr_t start, end;
       int name_pos;
-      size_t native_rss_kB;
       if (sscanf(&buf[buf_start], "%" SCNxPTR "-%" SCNxPTR " %*4s %*x %*x:%*x %*d %n", &start, &end,
                  &name_pos) == 2) {
         char* map_name = &buf[buf_start + name_pos];
@@ -68,12 +79,8 @@ void NativeGetInfo(int smaps_fd, size_t* rss_bytes, size_t* va_bytes) {
             strncmp(map_name, "[anon:scudo:", 12) == 0 ||
             strncmp(map_name, "[anon:GWP-ASan", 14) == 0) {
           total_va_bytes += end - start;
-          native_map = true;
-        } else {
-          native_map = false;
+          total_rss_bytes += GetRssBytes(start, end);
         }
-      } else if (native_map && sscanf(&buf[buf_start], "Rss: %zu", &native_rss_kB) == 1) {
-        total_rss_bytes += native_rss_kB * 1024;
       }
       buf_bytes -= newline - &buf[buf_start] + 1;
       buf_start = newline - buf + 1;
@@ -89,16 +96,24 @@ void NativeGetInfo(int smaps_fd, size_t* rss_bytes, size_t* va_bytes) {
   *va_bytes = total_va_bytes;
 }
 
-void NativePrintInfo(const char* preamble) {
+void NativePrintInfo(const char* preamble, bool display_max) {
+  static size_t max_rss_bytes = 0;
+  static size_t max_va_bytes = 0;
   size_t rss_bytes;
   size_t va_bytes;
 
-  android::base::unique_fd smaps_fd(open("/proc/self/smaps", O_RDONLY));
-  if (smaps_fd == -1) {
-    err(1, "Cannot open /proc/self/smaps");
+  android::base::unique_fd maps_fd(open(g_maps_file, O_RDONLY));
+  if (maps_fd == -1) {
+    err(1, "Cannot open %s", g_maps_file);
   }
 
-  NativeGetInfo(smaps_fd, &rss_bytes, &va_bytes);
+  NativeGetInfo(maps_fd, &rss_bytes, &va_bytes);
+  if (rss_bytes > max_rss_bytes) {
+    max_rss_bytes = rss_bytes;
+  }
+  if (va_bytes > max_va_bytes) {
+    max_va_bytes = va_bytes;
+  }
 
   // Avoid any allocations, so use special non-allocating printfs.
   char buffer[256];
@@ -106,4 +121,11 @@ void NativePrintInfo(const char* preamble) {
   dprintf(STDOUT_FILENO, "%sNative RSS: %zu bytes %sMB\n", preamble, rss_bytes, buffer);
   NativeFormatFloat(buffer, sizeof(buffer), va_bytes, 1024 * 1024);
   dprintf(STDOUT_FILENO, "%sNative VA Space: %zu bytes %sMB\n", preamble, va_bytes, buffer);
+
+  if (display_max) {
+    NativeFormatFloat(buffer, sizeof(buffer), max_rss_bytes, 1024 * 1024);
+    dprintf(STDOUT_FILENO, "Max Native RSS: %zu bytes %sMB\n", max_rss_bytes, buffer);
+    NativeFormatFloat(buffer, sizeof(buffer), max_va_bytes, 1024 * 1024);
+    dprintf(STDOUT_FILENO, "Max Native VA Space: %zu bytes %sMB\n", max_va_bytes, buffer);
+  }
 }

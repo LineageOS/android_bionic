@@ -8,6 +8,7 @@
 #define LINUX_IO_URING_H
 #include <linux/fs.h>
 #include <linux/types.h>
+#include <linux/io_uring/zcrx.h>
 #ifndef UAPI_LINUX_IO_URING_H_SKIP_LINUX_TIME_TYPES_H
 #include <linux/time_types.h>
 #endif
@@ -141,6 +142,7 @@ enum io_uring_sqe_flags_bit {
 #define IORING_SETUP_HYBRID_IOPOLL (1U << 17)
 #define IORING_SETUP_CQE_MIXED (1U << 18)
 #define IORING_SETUP_SQE_MIXED (1U << 19)
+#define IORING_SETUP_SQ_REWIND (1U << 20)
 enum io_uring_op {
   IORING_OP_NOP,
   IORING_OP_READV,
@@ -220,6 +222,7 @@ enum io_uring_op {
 #define IORING_LINK_TIMEOUT_UPDATE (1U << 4)
 #define IORING_TIMEOUT_ETIME_SUCCESS (1U << 5)
 #define IORING_TIMEOUT_MULTISHOT (1U << 6)
+#define IORING_TIMEOUT_IMMEDIATE_ARG (1U << 7)
 #define IORING_TIMEOUT_CLOCK_MASK (IORING_TIMEOUT_BOOTTIME | IORING_TIMEOUT_REALTIME)
 #define IORING_TIMEOUT_UPDATE_MASK (IORING_TIMEOUT_UPDATE | IORING_LINK_TIMEOUT_UPDATE)
 #define SPLICE_F_FD_IN_FIXED (1U << 31)
@@ -378,6 +381,7 @@ enum io_uring_register_op {
   IORING_REGISTER_MEM_REGION = 34,
   IORING_REGISTER_QUERY = 35,
   IORING_REGISTER_ZCRX_CTRL = 36,
+  IORING_REGISTER_BPF_FILTER = 37,
   IORING_REGISTER_LAST,
   IORING_REGISTER_USE_REGISTERED_RING = 1U << 31
 };
@@ -455,6 +459,12 @@ struct io_uring_restriction {
   __u8 resv;
   __u32 resv2[3];
 };
+struct io_uring_task_restriction {
+  __u16 flags;
+  __u16 nr_res;
+  __u32 resv[3];
+  __DECLARE_FLEX_ARRAY(struct io_uring_restriction, restrictions);
+};
 struct io_uring_clock_register {
   __u32 clockid;
   __u32 __resv[3];
@@ -497,7 +507,8 @@ struct io_uring_buf_reg {
   __u32 ring_entries;
   __u16 bgid;
   __u16 flags;
-  __u64 resv[3];
+  __u32 min_left;
+  __u32 resv[5];
 };
 struct io_uring_buf_status {
   __u32 buf_group;
@@ -581,71 +592,6 @@ enum io_uring_socket_op {
 struct io_timespec {
   __u64 tv_sec;
   __u64 tv_nsec;
-};
-struct io_uring_zcrx_rqe {
-  __u64 off;
-  __u32 len;
-  __u32 __pad;
-};
-struct io_uring_zcrx_cqe {
-  __u64 off;
-  __u64 __pad;
-};
-#define IORING_ZCRX_AREA_SHIFT 48
-#define IORING_ZCRX_AREA_MASK (~(((__u64) 1 << IORING_ZCRX_AREA_SHIFT) - 1))
-struct io_uring_zcrx_offsets {
-  __u32 head;
-  __u32 tail;
-  __u32 rqes;
-  __u32 __resv2;
-  __u64 __resv[2];
-};
-enum io_uring_zcrx_area_flags {
-  IORING_ZCRX_AREA_DMABUF = 1,
-};
-struct io_uring_zcrx_area_reg {
-  __u64 addr;
-  __u64 len;
-  __u64 rq_area_token;
-  __u32 flags;
-  __u32 dmabuf_fd;
-  __u64 __resv2[2];
-};
-enum zcrx_reg_flags {
-  ZCRX_REG_IMPORT = 1,
-};
-struct io_uring_zcrx_ifq_reg {
-  __u32 if_idx;
-  __u32 if_rxq;
-  __u32 rq_entries;
-  __u32 flags;
-  __u64 area_ptr;
-  __u64 region_ptr;
-  struct io_uring_zcrx_offsets offsets;
-  __u32 zcrx_id;
-  __u32 __resv2;
-  __u64 __resv[3];
-};
-enum zcrx_ctrl_op {
-  ZCRX_CTRL_FLUSH_RQ,
-  ZCRX_CTRL_EXPORT,
-  __ZCRX_CTRL_LAST,
-};
-struct zcrx_ctrl_flush_rq {
-  __u64 __resv[6];
-};
-struct zcrx_ctrl_export {
-  __u32 zcrx_fd;
-  __u32 __resv1[11];
-};
-struct zcrx_ctrl {
-  __u32 zcrx_id;
-  __u32 op;
-  __u64 __resv[2];
-  union {
-    struct zcrx_ctrl_export zc_export;
-    struct zcrx_ctrl_flush_rq zc_flush;
-  };
 };
 #ifdef __cplusplus
 }

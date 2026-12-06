@@ -491,8 +491,8 @@ FILE* freopen(const char* file, const char* mode, FILE* fp) {
     isopen = 0;
     wantfd = -1;
   } else {
-    // Flush the stream; ANSI doesn't require this.
-    if (fp->_flags & __SWR) __sflush(fp);
+    // First flush the stream. POSIX requires this, though ISO C does not.
+    __sflush(fp);
 
     // If close is null, closing is a no-op, hence pointless.
     isopen = (fp->_close != nullptr);
@@ -884,11 +884,12 @@ int asprintf(char** s, const char* fmt, ...) {
 // by using the required size returned by the first vsnprintf() to do a single
 // exact-size allocation followed by another call to vsnprintf().
 int vasprintf(char** s, const char* fmt, va_list ap) {
+  char buf[BUFSIZ] __attribute__((__uninitialized__));
   va_list ap2;
   va_copy(ap2, ap);
+  int n = vsnprintf(buf, sizeof(buf), fmt, ap2);
+  va_end(ap2);
 
-  char buf[BUFSIZ] __attribute__((__uninitialized__));
-  int n = vsnprintf(buf, sizeof(buf), fmt, ap);
   if (n == -1) return -1;
 
   char* result = static_cast<char*>(malloc(n + 1));
@@ -897,7 +898,7 @@ int vasprintf(char** s, const char* fmt, va_list ap) {
   if (n < static_cast<int>(sizeof(buf))) {
     memcpy(result, buf, n + 1);
   } else {
-    vsnprintf(result, n + 1, fmt, ap2);
+    vsnprintf(result, n + 1, fmt, ap);
   }
 
   *s = result;
@@ -1150,7 +1151,9 @@ int setlinebuf(FILE* fp) {
  * a buffer.
  */
 int setvbuf(FILE* fp, char* buf, int mode, size_t size) {
-  int ret, flags;
+  CHECK_FP(fp);
+  ScopedFileLock sfl(fp);
+
   size_t iosize;
   int ignored;
 
@@ -1159,9 +1162,11 @@ int setvbuf(FILE* fp, char* buf, int mode, size_t size) {
    * particular implementation.  Note, buf and size are ignored
    * when setting _IONBF.
    */
-  if (mode != _IONBF)
-    if ((mode != _IOFBF && mode != _IOLBF) || size > INT_MAX)
-      return (EOF);
+  if (mode != _IONBF) {
+    if ((mode != _IOFBF && mode != _IOLBF) || size > INT_MAX) {
+      return EOF;
+    }
+  }
 
   /*
    * Write current buffer, if any.  Discard unread input (including
@@ -1169,15 +1174,14 @@ int setvbuf(FILE* fp, char* buf, int mode, size_t size) {
    * malloc()ed.  We also clear any eof condition, as if this were
    * a seek.
    */
-  FLOCKFILE(fp);
-  ret = 0;
+  int ret = 0;
   (void)__sflush(fp);
   if (HASUB(fp)) FREEUB(fp);
   WCIO_FREE(fp);
   fp->_r = fp->_lbfsize = 0;
-  flags = fp->_flags;
+  int flags = fp->_flags;
   if (flags & __SMBF) free(fp->_bf._base);
-    flags &= ~(__SLBF | __SNBF | __SMBF | __SEOF);
+  flags &= ~(__SLBF | __SNBF | __SMBF | __SEOF);
 
   /* If setting unbuffered mode, skip all the hard work. */
   if (mode == _IONBF) goto nbf;
@@ -1202,25 +1206,14 @@ int setvbuf(FILE* fp, char* buf, int mode, size_t size) {
   /* Allocate buffer if needed. */
   if (buf == NULL) {
     if ((buf = static_cast<char*>(malloc(size))) == NULL) {
-      /*
-       * Unable to honor user's request.  We will return
-       * failure, but try again with file system size.
-       */
       ret = EOF;
-      if (size != iosize) {
-        size = iosize;
-        buf = static_cast<char*>(malloc(size));
-      }
-    }
-    if (buf == NULL) {
       /* No luck; switch to unbuffered I/O. */
 nbf:
       fp->_flags = flags | __SNBF;
       fp->_w = 0;
       fp->_bf._base = fp->_p = fp->_nbuf;
       fp->_bf._size = 1;
-      FUNLOCKFILE(fp);
-      return (ret);
+      return ret;
     }
     flags |= __SMBF;
   }
@@ -1249,9 +1242,8 @@ nbf:
     /* begin/continue reading, or stay in intermediate state */
     fp->_w = 0;
   }
-  FUNLOCKFILE(fp);
 
-  return (ret);
+  return ret;
 }
 
 int snprintf(char* s, size_t n, const char* fmt, ...) {

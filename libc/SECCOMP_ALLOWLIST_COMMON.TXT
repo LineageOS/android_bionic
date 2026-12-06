@@ -31,7 +31,10 @@ rt_sigreturn(unsigned long)	all
 rt_tgsigqueueinfo(pid_t, pid_t, int, siginfo_t*)	all
 restart_syscall()	all
 
-# The public API doesn't set errno, so we call this via inline assembler.
+# Normally this is done via VDSO, but even the fallback uses inline assembler
+# because it's meant for use from ifunc resolvers where we can't necessarily
+# touch errno (which the generated stub would potentially do), and the function
+# is specified as not touching errno for that reason anyway.
 riscv_hwprobe(riscv_hwprobe*, size_t, size_t, unsigned long*, unsigned) riscv64
 
 # vfork is used by bionic (and java.lang.ProcessBuilder) on some
@@ -63,10 +66,7 @@ io_destroy(aio_context_t) all
 io_submit(aio_context_t, long,  iocb**) all
 io_getevents(aio_context_t, long, long, io_event*, timespec*) all
 io_cancel(aio_context_t, iocb*, io_event*) all
-# Since Linux 3.19, not in glibc (and not really needed to implement fexecve).
-execveat(int, const char*, char* const*, char* const*, int)  all
 # Since Linux 4.3, not in glibc. Probed for and conditionally used by ART.
-membarrier(int, int) all
 userfaultfd(int) all
 # Since Linux 5.1, not in glibc. Not used by bionic, and not likely ever
 # to be (because the last thing anyone needs is a new 32-bit ABI in the
@@ -103,9 +103,6 @@ faccessat2(int, const char*, int, int) all
 landlock_add_rule(int, uint64_t, const void*, uint32_t) all
 landlock_create_ruleset(const landlock_ruleset_attr*, size_t, uint64_t) all
 landlock_restrict_self(int, uint64_t) all
-# Since Linux 6.6, not in glibc. Common requested to reimplement fchmodat()
-# for better source compatibility, but tricky to retcon into all the seccomp filters.
-fchmodat2(int, const char*, mode_t, int) all
 # Since Linux 6.13, not in glibc.
 setxattrat(int, const char*, unsigned, const char*, const xattr_args*, size_t) all
 getxattrat(int, const char*, unsigned, const char*, xattr_args*, size_t) all

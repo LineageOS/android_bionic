@@ -164,29 +164,16 @@ int clearenv(void);
 char* _Nullable mkdtemp(char* _Nonnull __template);
 char* _Nullable mktemp(char* _Nonnull __template) __attribute__((__deprecated__("mktemp is unsafe, use mkstemp or tmpfile instead")));
 
-#if __BIONIC_AVAILABILITY_GUARD(23)
-int mkostemp64(char* _Nonnull __template, int __flags) __INTRODUCED_IN(23);
-#endif
+int mkostemp64(char* _Nonnull __template, int __flags);
+int mkostemp(char* _Nonnull __template, int __flags);
 
-#if __BIONIC_AVAILABILITY_GUARD(23)
-int mkostemp(char* _Nonnull __template, int __flags) __INTRODUCED_IN(23);
-#endif
-
-#if __BIONIC_AVAILABILITY_GUARD(23)
-int mkostemps64(char* _Nonnull __template, int __suffix_length, int __flags) __INTRODUCED_IN(23);
-#endif
-
-#if __BIONIC_AVAILABILITY_GUARD(23)
-int mkostemps(char* _Nonnull __template, int __suffix_length, int __flags) __INTRODUCED_IN(23);
-#endif
+int mkostemps64(char* _Nonnull __template, int __suffix_length, int __flags);
+int mkostemps(char* _Nonnull __template, int __suffix_length, int __flags);
 
 int mkstemp64(char* _Nonnull __template);
 int mkstemp(char* _Nonnull __template);
 
-#if __BIONIC_AVAILABILITY_GUARD(23)
-int mkstemps64(char* _Nonnull __template, int __flags) __INTRODUCED_IN(23);
-#endif
-
+int mkstemps64(char* _Nonnull __template, int __flags);
 int mkstemps(char* _Nonnull __template, int __flags);
 
 /**
@@ -282,9 +269,7 @@ double drand48(void);
 double erand48(unsigned short __xsubi[_Nonnull 3]);
 long jrand48(unsigned short __xsubi[_Nonnull 3]);
 
-#if __BIONIC_AVAILABILITY_GUARD(23)
-void lcong48(unsigned short __param[_Nonnull 7]) __INTRODUCED_IN(23);
-#endif
+void lcong48(unsigned short __param[_Nonnull 7]);
 
 long lrand48(void);
 long mrand48(void);
@@ -373,8 +358,8 @@ int wctomb(char* _Nullable __dst, wchar_t __wc);
 
 size_t wcstombs(char* _Nullable __dst, const wchar_t* _Nullable __src, size_t __n);
 
-size_t __ctype_get_mb_cur_max(void);
-#define MB_CUR_MAX __ctype_get_mb_cur_max()
+/** Android is always UTF-8, so our MB_CUR_MAX is always 4. */
+#define MB_CUR_MAX 4u
 
 #if defined(__BIONIC_INCLUDE_FORTIFY_HEADERS)
 #include <bits/fortify/stdlib.h>

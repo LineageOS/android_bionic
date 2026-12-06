@@ -39,7 +39,7 @@
 #include <stdio.h>
 
 #include <platform/bionic/malloc.h>
-#include <private/ScopedPthreadMutexLocker.h>
+#include <private/ScopedMutexLock.h>
 #include <private/bionic_config.h>
 #include <private/bionic_defs.h>
 
@@ -86,12 +86,24 @@ extern "C" void free(void* mem) {
   }
 }
 
-extern "C" void free_sized(void* mem, size_t) {
-  free(mem);
+extern "C" void free_sized(void* mem, size_t size) {
+  auto dispatch_table = GetDispatchTable();
+  mem = MaybeUntagAndCheckPointer(mem);
+  if (__predict_false(dispatch_table != nullptr)) {
+    dispatch_table->free_sized(mem, size);
+  } else {
+    Malloc(free_sized)(mem, size);
+  }
 }
 
-extern "C" void free_aligned_sized(void* mem, size_t, size_t) {
-  free(mem);
+extern "C" void free_aligned_sized(void* mem, size_t align, size_t size) {
+  auto dispatch_table = GetDispatchTable();
+  mem = MaybeUntagAndCheckPointer(mem);
+  if (__predict_false(dispatch_table != nullptr)) {
+    dispatch_table->free_aligned_sized(mem, align, size);
+  } else {
+    Malloc(free_aligned_sized)(mem, align, size);
+  }
 }
 
 extern "C" struct mallinfo mallinfo() {
@@ -113,7 +125,7 @@ extern "C" int malloc_info(int options, FILE* fp) {
 extern "C" int mallopt(int param, int value) {
   // Some are handled by libc directly rather than by the allocator.
   if (param == M_BIONIC_SET_HEAP_TAGGING_LEVEL) {
-    ScopedPthreadMutexLocker locker(&g_heap_tagging_lock);
+    ScopedMutexLock lock(&g_heap_tagging_lock);
     return SetHeapTaggingLevel(static_cast<HeapTaggingLevel>(value));
   }
   if (param == M_BIONIC_ZERO_INIT) {
@@ -336,12 +348,24 @@ extern "C" int __sanitizer_malloc_info(int, FILE*) {
   errno = ENOTSUP;
   return -1;
 }
+
+#if defined(__clang__) && __clang_major__ < 23
+extern "C" void __sanitizer_free_sized(void* ptr, size_t) {
+  __sanitizer_free(ptr);
+}
+
+extern "C" void __sanitizer_free_aligned_sized(void* ptr, size_t, size_t) {
+  __sanitizer_free(ptr);
+}
+#endif
 #endif
 // =============================================================================
 
 static constexpr MallocDispatch __libc_malloc_default_dispatch __attribute__((unused)) = {
     Malloc(calloc),
     Malloc(free),
+    Malloc(free_sized),
+    Malloc(free_aligned_sized),
     Malloc(mallinfo),
     Malloc(malloc),
     Malloc(malloc_usable_size),

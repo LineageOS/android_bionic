@@ -44,7 +44,7 @@
 #include <unistd.h>
 
 #include "heap_tagging.h"
-#include "private/ScopedPthreadMutexLocker.h"
+#include "private/ScopedMutexLock.h"
 #include "private/WriteProtected.h"
 #include "private/bionic_defs.h"
 #include "private/bionic_globals.h"
@@ -110,7 +110,7 @@ void __libc_init_scudo() {
   // this process.
   SetDefaultHeapTaggingLevel();
 
-// TODO(b/158870657) make this unconditional when all devices support SCUDO.
+// This remains conditional until all devices support Scudo. See b/158870657 for context.
 #if defined(USE_SCUDO) && !__has_feature(hwaddress_sanitizer)
 #if defined(SCUDO_PATTERN_FILL_CONTENTS)
   scudo_malloc_set_pattern_fill_contents(1);
@@ -120,10 +120,10 @@ void __libc_init_scudo() {
 #endif
 }
 
+#if defined(__aarch64__)
 __BIONIC_WEAK_FOR_NATIVE_BRIDGE
 __attribute__((no_sanitize("hwaddress", "memtag"))) void
 __libc_init_mte_late() {
-#if defined(__aarch64__)
   if (!__libc_shared_globals()->heap_tagging_upgrade_timer_sec) {
     return;
   }
@@ -133,7 +133,7 @@ __libc_init_mte_late() {
   event.sigev_notify_function = [](union sigval) {
     async_safe_format_log(ANDROID_LOG_INFO, "libc",
                           "Downgrading MTE to async.");
-    ScopedPthreadMutexLocker l(&g_heap_tagging_lock);
+    ScopedMutexLock l(&g_heap_tagging_lock);
     SetHeapTaggingLevel(M_HEAP_TAGGING_LEVEL_ASYNC);
     timer_delete(timer);
   };
@@ -162,8 +162,8 @@ __libc_init_mte_late() {
   async_safe_format_log(
       ANDROID_LOG_INFO, "libc", "Armed MTE downgrade timer for %" PRId64 " s",
       __libc_shared_globals()->heap_tagging_upgrade_timer_sec);
-#endif
 }
+#endif
 
 __BIONIC_WEAK_FOR_NATIVE_BRIDGE
 void __libc_add_main_thread() {

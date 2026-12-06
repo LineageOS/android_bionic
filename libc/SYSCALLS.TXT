@@ -72,7 +72,7 @@ kill(pid_t, int) all
 tgkill(pid_t tgid, pid_t tid, int sig) all
 
 __brk:brk(void*) all
-execve(const char*, char* const*, char* const*)  all
+__execveat:execveat(int, const char*, char* const*, char* const*, int)  all
 __ptrace:ptrace(int request, int pid, void* addr, void* data) all
 
 # <sys/resource.h>
@@ -141,7 +141,6 @@ writev(int, const struct iovec*, int)  all
 __fcntl64:fcntl64(int, int, void*)  lp32
 __fcntl:fcntl(int, int, void*)  lp64
 flock(int, int)   all
-__fchmod:fchmod(int, mode_t)  all
 __pipe2:pipe2(int*, int) all
 __dup:dup(int)  all
 __dup3:dup3(int, int, int)   all
@@ -160,7 +159,9 @@ __getdents64:getdents64(unsigned int, struct dirent*, unsigned int)   all
 
 __openat:openat(int, const char*, int, mode_t) all
 __faccessat:faccessat(int, const char*, int)  all
-__fchmodat:fchmodat(int, const char*, mode_t)  all
+__fchmod:fchmod(int, mode_t) all
+__fchmodat:fchmodat(int, const char*, mode_t) all
+__fchmodat2:fchmodat2(int, const char*, mode_t, int) all
 fchownat(int, const char*, uid_t, gid_t, int)  all
 fstatat64|fstatat:fstatat64(int, const char*, struct stat*, int)   lp32
 fstatat64|fstatat:newfstatat(int, const char*, struct stat*, int)  lp64
@@ -389,3 +390,6 @@ getrandom(void*, size_t, unsigned) all
 __pidfd_open:pidfd_open(pid_t, unsigned int) all
 __pidfd_getfd:pidfd_getfd(int, int, unsigned int) all
 pidfd_send_signal(int, int, siginfo_t*, unsigned int) all
+
+# <sys/membarrier.h>
+membarrier(int, unsigned int, int) all

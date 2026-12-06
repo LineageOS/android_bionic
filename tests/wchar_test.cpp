@@ -1245,7 +1245,20 @@ TEST(wchar, wcslcat) {
   ASSERT_EQ(7U, wcslcat(dst, L"bcdefg", 4));
   ASSERT_STREQ(dst, L"abc");
 #else
-  GTEST_SKIP() << "no wcslcpy in glibc";
+  GTEST_SKIP() << "no wcslcat in glibc";
+#endif
+}
+
+TEST(wchar, wcslcat_no_room) {
+#if defined(__BIONIC__)
+  const wchar_t* src = L"xyz";
+  wchar_t dst[] = L"hello";
+  // wcslcat() returns the would-have-been-required length, like snprintf(),
+  // but assuming that dst was actually of length n, ignoring its actual length.
+  ASSERT_EQ(size_t(2 + wcslen(src)), wcslcat(dst, src, 2));
+  ASSERT_STREQ(dst, L"hello");
+#else
+  GTEST_SKIP() << "no wcslcat in glibc";
 #endif
 }
 
@@ -1267,6 +1280,13 @@ TEST(wchar, wcsncat) {
   ASSERT_STREQ(dst, L"hello");
   ASSERT_EQ(dst, wcsncat(dst, L", world!", 8));
   ASSERT_STREQ(dst, L"hello, world!");
+}
+
+TEST(wchar, wcsncat_short_src) {
+  const wchar_t* src = L"abc";
+  wchar_t dst[] = { L'\0', L'x', L'x', L'x', L'x' };
+  ASSERT_EQ(dst, wcsncat(dst, src, 3));
+  ASSERT_STREQ(L"abc", dst);
 }
 
 TEST(wchar, wcsncmp) {
@@ -1433,6 +1453,11 @@ TEST(wchar, wcsspn) {
   EXPECT_EQ(4u, wcsspn(L"hello", L"ehl"));
   EXPECT_EQ(5u, wcsspn(L"hello", L"ehlo"));
   EXPECT_EQ(5u, wcsspn(L"hello world", L"abcdefghijklmnopqrstuvwxyz"));
+
+  EXPECT_EQ(0u, wcsspn(L"\u0660\u0661\u0662\u0663\u0664\u0665\u0666", L""));
+  EXPECT_EQ(4u, wcsspn(L"\u03b5\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", L"\u03b5\u03bb\u03b7"));
+
+  EXPECT_EQ(2u, wcsspn(L"he\ufffelo", L"ehlo"));
 }
 
 TEST(wchar, wcscspn) {
@@ -1440,6 +1465,11 @@ TEST(wchar, wcscspn) {
   EXPECT_EQ(0u, wcscspn(L"hello", L"ehl"));
   EXPECT_EQ(5u, wcscspn(L"hello", L"abc"));
   EXPECT_EQ(5u, wcscspn(L"hello world", L" "));
+
+  EXPECT_EQ(7u, wcscspn(L"\u0660\u0661\u0662\u0663\u0664\u0665\u0666", L""));
+  EXPECT_EQ(4u, wcscspn(L"\u03b5\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", L"\u03bd\u03b9\u03ba\u03ac"));
+
+  EXPECT_EQ(2u, wcscspn(L"he\ufffelo", L"lo"));
 }
 
 TEST(wchar, wcstok) {

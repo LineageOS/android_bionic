@@ -139,14 +139,13 @@ struct libc_shared_globals {
   void (*debuggerd_gwp_asan_pre_crash_report)(void* fault_addr) = nullptr;
   void (*debuggerd_gwp_asan_post_crash_report)(void* fault_addr) = nullptr;
 
-  const char* scudo_stack_depot = nullptr;
-  const char* scudo_region_info = nullptr;
-  const char* scudo_ring_buffer = nullptr;
-  size_t scudo_ring_buffer_size = 0;
-  size_t scudo_stack_depot_size = 0;
+  // Used by debuggerd handler code.
+  bool (*android_mallopt_func)(int, void*, size_t) = nullptr;
 
   HeapTaggingLevel initial_heap_tagging_level = M_HEAP_TAGGING_LEVEL_NONE;
   _Atomic(bool) memtag_currently_on = false;
+  // Whether Scudo should record allocation stack traces for MTE error reports.
+  bool memtag_tracks_malloc_stacks = false;
   // See comments for __libc_memtag_stack / __libc_memtag_stack_abi above.
   bool initial_memtag_stack = false;
   bool initial_memtag_stack_abi = false;
@@ -160,10 +159,7 @@ struct libc_shared_globals {
 };
 
 __LIBC_HIDDEN__ libc_shared_globals* __libc_shared_globals();
-__LIBC_HIDDEN__ bool __libc_mte_enabled();
-__LIBC_HIDDEN__ void __libc_init_mte(const memtag_dynamic_entries_t*, const void*, size_t,
-                                     uintptr_t);
-__LIBC_HIDDEN__ void __libc_init_mte_stack(void*);
+
 __LIBC_HIDDEN__ void __libc_init_fdsan();
 __LIBC_HIDDEN__ void __libc_init_fdtrack();
 __LIBC_HIDDEN__ void __libc_init_profiling_handlers();
@@ -171,6 +167,14 @@ __LIBC_HIDDEN__ void __libc_init_profiling_handlers();
 __LIBC_HIDDEN__ void __libc_init_malloc(libc_globals* globals);
 __LIBC_HIDDEN__ void __libc_init_setjmp_cookie(libc_globals* globals);
 __LIBC_HIDDEN__ void __libc_init_vdso(libc_globals* globals);
+
+#if defined(__aarch64__)
+__LIBC_HIDDEN__ void __libc_init_mte(const memtag_dynamic_entries_t*, const void*, size_t, uintptr_t);
+__LIBC_HIDDEN__ void __libc_init_mte_stack(void*);
+__LIBC_HIDDEN__ bool __libc_mte_enabled();
+#else
+static inline bool __libc_mte_enabled() { return false; }
+#endif
 
 #if defined(__i386__)
 __LIBC_HIDDEN__ extern void* __libc_sysinfo;
